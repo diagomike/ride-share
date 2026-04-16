@@ -1,159 +1,292 @@
-# Turborepo starter
+# 🏗️ Ride-Share Monorepo Architecture Demonstration
 
-This Turborepo starter is maintained by the Turborepo core team.
+Welcome! This repository demonstrates how to structure a system using a **Monorepo** approach. We will build a unified architecture containing four distinct frontend applications that all share a single central UI design system and communicate with a single central backend service. 
 
-## Using this example
+By the end of this guide, you will understand how to isolate domains into strict packages, manage shared dependencies, and orchestrate multiple applications simultaneously using Turborepo.
 
-Run the following command:
+## 🎯 Architecture Overview
 
-```sh
-npx create-turbo@latest
+* **Frontends (`apps/*`):** `driver`, `customer`, `admin`, `call-center` (Next.js)
+* **Central Backend (`packages/api`):** A shared Express API service demonstrating route and service abstraction.
+* **Central Database (`packages/db`):** Prisma ORM with SQLite, acting as the single source of truth for the database schema.
+* **Central UI (`packages/ui`):** A shared React component library representing our design system.
+
+---
+
+## 🚀 Step-by-Step Implementation Guide
+
+### Phase 1: Scaffold the Monorepo
+
+We use Turborepo to manage our workspace, as it provides excellent caching and execution orchestration.
+
+1. **Initialize the workspace:**
+   ```bash
+   npx create-turbo@latest ride-share-monorepo --use pnpm
+   cd ride-share-monorepo
+
+   # check to see if your workspace is set up correctly
+   pnpm turbo run dev
+   ```
+
+2. **Restructure the frontend apps:**
+   Turborepo creates `apps/web` and `apps/docs` by default. Remove them and generate our four system applications.
+   ```bash
+   cd apps
+   Remove-Item -Recurse -Force docs, web
+   npx create-next-app@latest driver --typescript --tailwind --eslint --app
+   npx create-next-app@latest customer --typescript --tailwind --eslint --app
+   npx create-next-app@latest admin --typescript --tailwind --eslint --app
+   npx create-next-app@latest call-center --typescript --tailwind --eslint --app
+   cd ..
+
+   # check to see if your workspace is set up correctly 
+   # you should see all apps running on different ports
+   pnpm turbo run dev
+   ```
+
+### Phase 2: Configure the Central Database (`packages/db`)
+
+Creating a dedicated database package ensures that any service needing database access uses a strictly typed, single source of truth.
+
+1. **Setup the package:**
+   ```bash
+   mkdir -p packages/db
+   cd packages/db
+   pnpm init
+   pnpm add -D prisma typescript @types/node
+   pnpm add @prisma/client
+   npx prisma init --datasource-provider sqlite
+   ```
+
+2. **Define the Schema (`packages/db/prisma/schema.prisma`):**
+   ```prisma
+   generator client {
+     provider = "prisma-client-js"
+   }
+
+   datasource db {
+     provider = "sqlite"
+     url      = "file:./dev.db"
+   }
+
+   model Interaction {
+     id        Int      @id @default(autoincrement())
+     appName   String   @unique
+     clicks    Int      @default(0)
+     updatedAt DateTime @updatedAt
+   }
+   ```
+
+3. **Export the Client (`packages/db/index.ts`):**
+   ```typescript
+   import { PrismaClient } from '@prisma/client';
+   export const prisma = new PrismaClient();
+   export * from '@prisma/client';
+   ```
+
+4. **Initialize the database:** Run `npx prisma db push` inside `packages/db` to create the SQLite file.
+
+### Phase 3: Build the Central API Package (`packages/api`)
+
+For this demonstration, we will build our backend as a shared package. This is a great way to learn how to modularize logic into services and routes. 
+
+1. **Initialize the API Package:**
+   ```bash
+   cd ../../packages
+   mkdir api
+   cd api
+   pnpm init
+   pnpm add express cors
+   pnpm add -D typescript @types/express @types/cors tsx
+   ```
+
+2. **Link the Database:**
+   Update `packages/api/package.json` to include our local DB package and a dev script:
+   ```json
+   {
+     "name": "@repo/api",
+     "scripts": {
+       "dev": "tsx server.ts"
+     },
+     "dependencies": {
+       "@repo/db": "workspace:*",
+       "cors": "^2.8.5",
+       "express": "^4.18.2"
+     }
+   }
+   ```
+
+3. **Create the Services (`packages/api/services.ts`):**
+   Abstracting database calls keeps our routes clean.
+   ```typescript
+   import { prisma } from '@repo/db';
+
+   export const getClickStats = async () => {
+     return await prisma.interaction.findMany();
+   };
+
+   export const registerClick = async (appName: string) => {
+     return await prisma.interaction.upsert({
+       where: { appName },
+       update: { clicks: { increment: 1 } },
+       create: { appName, clicks: 1 },
+     });
+   };
+   ```
+
+4. **Create the Routes (`packages/api/routes.ts`):**
+   ```typescript
+   import { Router } from 'express';
+   import { getClickStats, registerClick } from './services';
+
+   export const clickRoutes = Router();
+
+   clickRoutes.get('/clicks', async (req, res) => {
+     const stats = await getClickStats();
+     res.json(stats);
+   });
+
+   clickRoutes.post('/clicks', async (req, res) => {
+     const { appName } = req.body;
+     const result = await registerClick(appName);
+     res.json(result);
+   });
+   ```
+
+5. **Create the Server (`packages/api/server.ts`):**
+   ```typescript
+   import express from 'express';
+   import cors from 'cors';
+   import { clickRoutes } from './routes';
+
+   const app = express();
+   app.use(cors());
+   app.use(express.json());
+   app.use(clickRoutes);
+
+   app.listen(3001, () => console.log('Central API Package running on port 3001'));
+   ```
+
+> 💡 **Architectural Note: `packages/` vs `apps/`**
+> In this guide, we built the API inside `packages/api` to demonstrate package-level service abstraction. However, in a real-world, deployable application, **execution environments (servers) should live in the `apps/` directory.** > Packages are traditionally meant for shared library code (like our UI or DB logic) that gets *imported* elsewhere. If you were taking this system to production, you would move `packages/api` to `apps/api` so it can be deployed independently as a standalone Node.js service (e.g., to Docker, AWS, or Render), while keeping `packages/db` as the shared dependency it imports.
+
+### Phase 4: Establish the Central UI (`packages/ui`)
+
+1. **Create the Shared Component (`packages/ui/src/button.tsx`):**
+   ```tsx
+   import * as React from "react";
+
+   interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+     appName: string;
+     children: React.ReactNode;
+   }
+
+   export const SharedButton = ({ appName, children, ...props }: ButtonProps) => {
+     return (
+       <button
+         className="px-4 py-2 bg-slate-900 text-white rounded-md font-medium hover:bg-slate-800 transition-colors"
+         {...props}
+       >
+         {children}
+       </button>
+     );
+   };
+   ```
+
+2. Export it in `packages/ui/src/index.ts`.
+
+### Phase 5: Wire the Frontend Applications
+
+Apply this logic to `apps/driver`, and then replicate it across `customer`, `admin`, and `call-center`.
+
+1. **Add Dependencies:**
+   In `apps/driver/package.json`:
+   ```json
+   "dependencies": {
+     "@repo/ui": "workspace:*",
+     "next": "14.x"
+   }
+   ```
+
+2. **Implement the Dashboard (`apps/driver/src/app/page.tsx`):**
+   ```tsx
+   'use client';
+   
+   import { useEffect, useState } from 'react';
+   import { SharedButton } from '@repo/ui/button';
+
+   export default function AppDashboard() {
+     const [stats, setStats] = useState([]);
+     const APP_NAME = 'Driver App'; // Change this per application
+
+     const fetchStats = async () => {
+       const res = await fetch('http://localhost:3001/clicks');
+       setStats(await res.json());
+     };
+
+     useEffect(() => { fetchStats(); }, []);
+
+     const handleClick = async () => {
+       await fetch('http://localhost:3001/clicks', {
+         method: 'POST',
+         headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({ appName: APP_NAME }),
+       });
+       fetchStats();
+     };
+
+     return (
+       <div className="p-8 max-w-2xl mx-auto font-sans">
+         <h1 className="text-2xl font-bold mb-6">{APP_NAME} Dashboard</h1>
+         
+         <div className="mb-8">
+           <SharedButton appName={APP_NAME} onClick={handleClick}>
+             Trigger Central Action
+           </SharedButton>
+         </div>
+
+         <div className="border p-4 rounded-md bg-gray-50 text-gray-900">
+           <h2 className="text-lg font-semibold mb-4">System-Wide Telemetry</h2>
+           <ul>
+             {stats.map((stat: any) => (
+               <li key={stat.appName} className="flex justify-between py-2 border-b last:border-0">
+                 <span>{stat.appName}</span>
+                 <span className="font-mono">{stat.clicks} clicks</span>
+               </li>
+             ))}
+           </ul>
+         </div>
+       </div>
+     );
+   }
+   ```
+
+### Phase 6: Orchestration
+
+Configure Turborepo to run everything at once. In the root `turbo.json`:
+
+```json
+{
+  "$schema": "https://turbo.build/schema.json",
+  "pipeline": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": [".next/**", "!.next/cache/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    }
+  }
+}
 ```
 
-## What's inside?
+### 🏃‍♂️ Running the System
 
-This Turborepo includes the following packages/apps:
-
-### Apps and Packages
-
-- `docs`: a [Next.js](https://nextjs.org/) app
-- `web`: another [Next.js](https://nextjs.org/) app
-- `@repo/ui`: a stub React component library shared by both `web` and `docs` applications
-- `@repo/eslint-config`: `eslint` configurations (includes `eslint-config-next` and `eslint-config-prettier`)
-- `@repo/typescript-config`: `tsconfig.json`s used throughout the monorepo
-
-Each package/app is 100% [TypeScript](https://www.typescriptlang.org/).
-
-### Utilities
-
-This Turborepo has some additional tools already setup for you:
-
-- [TypeScript](https://www.typescriptlang.org/) for static type checking
-- [ESLint](https://eslint.org/) for code linting
-- [Prettier](https://prettier.io) for code formatting
-
-### Build
-
-To build all apps and packages, run the following command:
-
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed (recommended):
-
-```sh
-cd my-turborepo
-turbo build
+From the root of your monorepo, run:
+```bash
+pnpm install
+pnpm dev
 ```
 
-Without global `turbo`, use your package manager:
-
-```sh
-cd my-turborepo
-npx turbo build
-pnpm dlx turbo build
-pnpm exec turbo build
-```
-
-You can build a specific package by using a [filter](https://turborepo.dev/docs/crafting-your-repository/running-tasks#using-filters):
-
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed:
-
-```sh
-turbo build --filter=docs
-```
-
-Without global `turbo`:
-
-```sh
-npx turbo build --filter=docs
-pnpm exec turbo build --filter=docs
-pnpm exec turbo build --filter=docs
-```
-
-### Develop
-
-To develop all apps and packages, run the following command:
-
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed (recommended):
-
-```sh
-cd my-turborepo
-turbo dev
-```
-
-Without global `turbo`, use your package manager:
-
-```sh
-cd my-turborepo
-npx turbo dev
-pnpm exec turbo dev
-pnpm exec turbo dev
-```
-
-You can develop a specific package by using a [filter](https://turborepo.dev/docs/crafting-your-repository/running-tasks#using-filters):
-
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed:
-
-```sh
-turbo dev --filter=web
-```
-
-Without global `turbo`:
-
-```sh
-npx turbo dev --filter=web
-pnpm exec turbo dev --filter=web
-pnpm exec turbo dev --filter=web
-```
-
-### Remote Caching
-
-> [!TIP]
-> Vercel Remote Cache is free for all plans. Get started today at [vercel.com](https://vercel.com/signup?utm_source=remote-cache-sdk&utm_campaign=free_remote_cache).
-
-Turborepo can use a technique known as [Remote Caching](https://turborepo.dev/docs/core-concepts/remote-caching) to share cache artifacts across machines, enabling you to share build caches with your team and CI/CD pipelines.
-
-By default, Turborepo will cache locally. To enable Remote Caching you will need an account with Vercel. If you don't have an account you can [create one](https://vercel.com/signup?utm_source=turborepo-examples), then enter the following commands:
-
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed (recommended):
-
-```sh
-cd my-turborepo
-turbo login
-```
-
-Without global `turbo`, use your package manager:
-
-```sh
-cd my-turborepo
-npx turbo login
-pnpm exec turbo login
-pnpm exec turbo login
-```
-
-This will authenticate the Turborepo CLI with your [Vercel account](https://vercel.com/docs/concepts/personal-accounts/overview).
-
-Next, you can link your Turborepo to your Remote Cache by running the following command from the root of your Turborepo:
-
-With [global `turbo`](https://turborepo.dev/docs/getting-started/installation#global-installation) installed:
-
-```sh
-turbo link
-```
-
-Without global `turbo`:
-
-```sh
-npx turbo link
-pnpm exec turbo link
-pnpm exec turbo link
-```
-
-## Useful Links
-
-Learn more about the power of Turborepo:
-
-- [Tasks](https://turborepo.dev/docs/crafting-your-repository/running-tasks)
-- [Caching](https://turborepo.dev/docs/crafting-your-repository/caching)
-- [Remote Caching](https://turborepo.dev/docs/core-concepts/remote-caching)
-- [Filtering](https://turborepo.dev/docs/crafting-your-repository/running-tasks#using-filters)
-- [Configuration Options](https://turborepo.dev/docs/reference/configuration)
-- [CLI Usage](https://turborepo.dev/docs/reference/command-line-reference)
+Turborepo will spin up the Express API (port 3001) and all four Next.js applications on different ports (usually 3000, 3002, 3003, 3004). Open multiple tabs, click the shared button in any app, and watch the central database update the telemetry across your entire monorepo ecosystem instantly!
