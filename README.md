@@ -48,45 +48,75 @@ We use Turborepo to manage our workspace, as it provides excellent caching and e
 
 Creating a dedicated database package ensures that any service needing database access uses a strictly typed, single source of truth.
 
-1. **Setup the package:**
+1. **Setup the shared database package:**
    ```bash
-   mkdir -p packages/db
-   cd packages/db
-   pnpm init
-   pnpm add -D prisma typescript @types/node
-   pnpm add @prisma/client
-   npx prisma init --datasource-provider sqlite
+   pnpm dlx turbo gen workspace --name db --type package
+   # don't configure any dependancies yet
    ```
 
-2. **Define the Schema (`packages/db/prisma/schema.prisma`):**
-   ```prisma
-   generator client {
-     provider = "prisma-client-js"
-   }
-
-   datasource db {
-     provider = "sqlite"
-     url      = "file:./dev.db"
-   }
-
-   model Interaction {
-     id        Int      @id @default(autoincrement())
-     appName   String   @unique
-     clicks    Int      @default(0)
-     updatedAt DateTime @updatedAt
+2. **Add Dependencies: (`packages/db/package.json`):**
+   ```json
+   {
+     "name": "@repo/db",
+     "version": "0.0.0",
+     "main": "./src/index.ts",
+     "types": "./src/index.ts",
+     "scripts": {
+       "db:push": "drizzle-kit push",
+       "build": "tsc --noEmit"
+     },
+     "dependencies": {
+       "drizzle-orm": "^0.39.0",
+       "better-sqlite3": "^11.0.0"
+     },
+     "devDependencies": {
+       "drizzle-kit": "^0.30.0",
+       "@types/better-sqlite3": "^7.6.0",
+       "typescript": "^5"
+     }
    }
    ```
+   
 
-3. **Export the Client (`packages/db/index.ts`):**
+3. **Define the Schema (`packages/db/src/schema.ts`):**
    ```typescript
-   import { PrismaClient } from '@prisma/client';
-   export const prisma = new PrismaClient();
-   export * from '@prisma/client';
+    import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+
+    export const clickStats = sqliteTable("click_stats", {
+        app: text("app").primaryKey(),
+        count: integer("count").notNull().default(0),
+    });
    ```
 
-4. **Initialize the database:** Run `npx prisma db push` inside `packages/db` to create the SQLite file.
+4. **Export the Client (`packages/db/src/index.ts`):**
+   ```typescript
+    import { drizzle } from "drizzle-orm/better-sqlite3";
+    import Database from "better-sqlite3";
+    import * as schema from "./schema";
+    import path from "path";
 
-### Phase 3: Build the Central API Package (`packages/api`)
+    const DB_PATH = path.resolve(process.cwd(), "../../clicks.db");
+
+    const sqlite = new Database(DB_PATH);
+    export const db = drizzle(sqlite, { schema });
+    export { clickStats } from "./schema";
+   ```
+
+4. **Setup Drizzle Configuration at Default Location (`packages/db/drizzle.config.ts`):**
+   ```typescript
+    import { defineConfig } from "drizzle-kit";
+
+    export default defineConfig({
+        schema: "./src/schema.ts",
+        out: "./drizzle",
+        dialect: "sqlite",
+        dbCredentials: { url: "../../clicks.db" },
+    });
+   ```
+
+5. **Initialize the database:** Run `pnpm install` & `pnpm db:push` inside `packages/db` to create the SQLite file.
+
+### Phase 3: Build the Central API Package - Manual Creation(`packages/api`)
 
 For this demonstration, we will build our backend as a shared package. This is a great way to learn how to modularize logic into services and routes. 
 
@@ -109,7 +139,7 @@ For this demonstration, we will build our backend as a shared package. This is a
        "dev": "tsx server.ts"
      },
      "dependencies": {
-       "@repo/db": "workspace:*",
+      --> "@repo/db": "workspace:*",
        "cors": "^2.8.5",
        "express": "^4.18.2"
      }
@@ -117,21 +147,31 @@ For this demonstration, we will build our backend as a shared package. This is a
    ```
 
 3. **Create the Services (`packages/api/services.ts`):**
-   Abstracting database calls keeps our routes clean.
+   Haul all DB Operations here. [ THE DATABASE COMPONENT IS CONTAINMENTED CONNCETED TO API ]
    ```typescript
-   import { prisma } from '@repo/db';
+   import { db, clickStats, sql } from "@repo/db";
 
-   export const getClickStats = async () => {
-     return await prisma.interaction.findMany();
-   };
+    const validApps = ["driver", "customer", "admin", "call-center"] as const;
 
-   export const registerClick = async (appName: string) => {
-     return await prisma.interaction.upsert({
-       where: { appName },
-       update: { clicks: { increment: 1 } },
-       create: { appName, clicks: 1 },
-     });
-   };
+    export async function getAllClicks() {
+        const stats = await db.select().from(clickStats);
+        const result: Record<string, number> = {};
+        validApps.forEach((app) => {
+            result[app] = stats.find((s) => s.app === app)?.count ?? 0;
+        });
+        return result;
+    }
+
+    export async function incrementClick(app: string) {
+        if (!validApps.includes(app as any)) throw new Error("Invalid app");
+        await db
+            .insert(clickStats)
+            .values({ app, count: 1 })
+            .onConflictDoUpdate({
+                target: clickStats.app,
+                set: { count: sql`${clickStats.count} + 1` },
+            });
+    }
    ```
 
 4. **Create the Routes (`packages/api/routes.ts`):**
@@ -155,16 +195,20 @@ For this demonstration, we will build our backend as a shared package. This is a
 
 5. **Create the Server (`packages/api/server.ts`):**
    ```typescript
-   import express from 'express';
-   import cors from 'cors';
-   import { clickRoutes } from './routes';
+    import express from "express";
+    import cors from "cors";
+    import clickRouter from "./routes";
 
-   const app = express();
-   app.use(cors());
-   app.use(express.json());
-   app.use(clickRoutes);
+    const app = express();
+    app.use(cors());
+    app.use(express.json());
 
-   app.listen(3001, () => console.log('Central API Package running on port 3001'));
+    app.use("/api", clickRouter);
+
+    const PORT = 3000;
+    app.listen(PORT, () => {
+        console.log(`🚀 Central API running on http://localhost:${PORT}/api`);
+    });
    ```
 
 > 💡 **Architectural Note: `packages/` vs `apps/`**
