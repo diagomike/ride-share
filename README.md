@@ -212,32 +212,61 @@ For this demonstration, we will build our backend as a shared package. This is a
    ```
 
 > 💡 **Architectural Note: `packages/` vs `apps/`**
-> In this guide, we built the API inside `packages/api` to demonstrate package-level service abstraction. However, in a real-world, deployable application, **execution environments (servers) should live in the `apps/` directory.** > Packages are traditionally meant for shared library code (like our UI or DB logic) that gets *imported* elsewhere. If you were taking this system to production, you would move `packages/api` to `apps/api` so it can be deployed independently as a standalone Node.js service (e.g., to Docker, AWS, or Render), while keeping `packages/db` as the shared dependency it imports.
+> We built the API inside `packages/api` to demonstrate package-level service abstraction. However, in a real-world, deployable application, **execution environments (servers) should live in the `apps/` directory.** > Packages are traditionally meant for shared library code (like our UI or DB logic) that gets *imported* elsewhere. If you were taking this system to production, you would move `packages/api` to `apps/api` so it can be deployed independently as a standalone Node.js service (e.g., to Docker, AWS, or Render), while keeping `packages/db` as the shared dependency it imports.
 
-### Phase 4: Establish the Central UI (`packages/ui`)
+### Phase 4: Adapt the Central UI (`packages/ui`)
+The Turborepo starter automatically generates a packages/ui directory containing a basic button.tsx component. We are going to modify this existing component to act as our system-wide telemetry trigger.
 
-1. **Create the Shared Component (`packages/ui/src/button.tsx`):**
+Update the Shared Component (packages/ui/src/button.tsx):
+Replace the default boilerplate with this updated version. We are adding an appName prop so the button knows which application is clicking it, and applying some basic utility classes to simulate a unified design system.
+
+1. **Adopting the Shared Component (`packages/ui/src/button.tsx`):**
    ```tsx
-   import * as React from "react";
+    import * as React from "react";
 
-   interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-     appName: string;
-     children: React.ReactNode;
-   }
+    interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+    appName: string;
+    children: React.ReactNode;
+    }
 
-   export const SharedButton = ({ appName, children, ...props }: ButtonProps) => {
-     return (
-       <button
-         className="px-4 py-2 bg-slate-900 text-white rounded-md font-medium hover:bg-slate-800 transition-colors"
-         {...props}
-       >
-         {children}
-       </button>
-     );
-   };
+    export const SharedButton = ({ appName, children, ...props }: ButtonProps) => {
+    return (
+        <button
+        className="px-4 py-2 bg-slate-900 text-white rounded-md font-medium hover:bg-slate-800 transition-colors"
+        {...props}
+        >
+        {children}
+        </button>
+    );
+    };
    ```
 
-2. Export it in `packages/ui/src/index.ts`.
+2. **Rename the old Button to (`packages/ui/src/old-button.tsx`):**
+   ```tsx
+   "use client";
+
+    import { ReactNode } from "react";
+
+    interface ButtonProps {
+    children: ReactNode;
+    className?: string;
+    appName: string;
+    }
+
+    export const DummyClickButton = ({ children, className, appName }: ButtonProps) => {
+    return (
+        <button
+        className={className}
+        onClick={() => alert(`Hello from your ${appName} app!`)}
+        >
+        {children}
+        </button>
+    );
+    };
+
+   ```
+
+2. Verify the package.json export or Export it in `packages/ui/src/index.ts`.
 
 ### Phase 5: Wire the Frontend Applications
 
@@ -247,8 +276,8 @@ Apply this logic to `apps/driver`, and then replicate it across `customer`, `adm
    In `apps/driver/package.json`:
    ```json
    "dependencies": {
-     "@repo/ui": "workspace:*",
-     "next": "14.x"
+     --> "@repo/ui": "workspace:*",
+     "next": "16.x"
    }
    ```
 
