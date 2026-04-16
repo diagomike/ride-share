@@ -8,7 +8,7 @@ app.use(express.json());
 
 app.use("/api", clickRouter);
 
-const PORT = 3000;
+const PORT = 3005;
 app.listen(PORT, () => {
     console.log(`🚀 Central API running on http://localhost:${PORT}/api`);
 });

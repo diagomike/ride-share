@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "exports": {
+    "./globals.css": "./src/globals.css",
     "./*": "./src/*.tsx"
   },
   "scripts": {
@@ -20,6 +21,9 @@
     "typescript": "5.9.2"
   },
   "dependencies": {
+    "@tailwindcss/postcss": "^4",
+    "postcss": "^8.5.10",
+    "tailwindcss": "^4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   }

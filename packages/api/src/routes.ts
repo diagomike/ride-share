@@ -9,9 +9,9 @@ router.get("/clicks", async (req, res) => {
 });
 
 router.post("/clicks", async (req, res) => {
-    const { app } = req.body;
+    const { appName } = req.body;
     try {
-        await incrementClick(app);
+        await incrementClick(appName);
         res.json({ success: true });
     } catch (e) {
         res.status(400).json({ error: (e as Error).message });

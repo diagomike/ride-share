@@ -1,14 +1,13 @@
 import { db, clickStats, sql } from "@repo/db";
 
-const validApps = ["driver", "customer", "admin", "call-center"] as const;
+const validApps = ["Driver App", "Customer App", "Admin App", "Call Center App"] as const;
 
 export async function getAllClicks() {
     const stats = await db.select().from(clickStats);
-    const result: Record<string, number> = {};
-    validApps.forEach((app) => {
-        result[app] = stats.find((s) => s.app === app)?.count ?? 0;
-    });
-    return result;
+    return validApps.map((app) => ({
+        appName: app,
+        clicks: stats.find((s) => s.app === app)?.count ?? 0,
+    }));
 }
 
 export async function incrementClick(app: string) {
